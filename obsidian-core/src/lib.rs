@@ -53,6 +53,7 @@ const LINK_PREVIEW_INIT_SCRIPT: &str = r#"
 pub struct BrowserEngine {
     webview: Arc<Mutex<Option<wry::WebView>>>,
     extension_manager: Arc<Mutex<ExtensionManager>>,
+    on_link_hover: Arc<Mutex<Option<Box<dyn Fn(String) + Send + Sync>>>>,
 }
 
 impl BrowserEngine {
@@ -75,6 +76,9 @@ impl BrowserEngine {
         let webview_ref: Arc<Mutex<Option<wry::WebView>>> =
             Arc::new(Mutex::new(None));
         let webview_ref_clone = webview_ref.clone();
+        let on_link_hover: Arc<Mutex<Option<Box<dyn Fn(String) + Send + Sync>>>> =
+            Arc::new(Mutex::new(None));
+        let on_link_hover_clone = on_link_hover.clone();
 
         let bounds = Rect {
             position: wry::dpi::Position::Logical(
@@ -108,6 +112,12 @@ impl BrowserEngine {
                     "link-hover" => {
                         if let Some(href) = parsed.payload.get("href").and_then(|v| v.as_str()) {
                             info!("Link hover: {}", href);
+                            // Call the UI callback (updates Slint hovered_url state)
+                            if let Ok(cb_guard) = on_link_hover_clone.lock() {
+                                if let Some(cb) = cb_guard.as_ref() {
+                                    cb(href.to_string());
+                                }
+                            }
                             if let Ok(guard) = webview_ref_clone.lock() {
                                 if let Some(wv) = guard.as_ref() {
                                     let _ = wv.evaluate_script(&format!(
@@ -167,6 +177,7 @@ impl BrowserEngine {
         Ok(Self {
             webview: webview_ref,
             extension_manager,
+            on_link_hover,
         })
     }
 
@@ -261,6 +272,15 @@ impl BrowserEngine {
     /// Get a reference to the extension manager (for querying scripts, etc.).
     pub fn extension_manager(&self) -> Arc<Mutex<ExtensionManager>> {
         self.extension_manager.clone()
+    }
+
+    /// Set a callback invoked whenever the user hovers over a link in the WebView.
+    /// The callback receives the hovered URL string.
+    pub fn set_on_link_hover<F>(&self, f: F)
+    where
+        F: Fn(String) + Send + Sync + 'static,
+    {
+        *self.on_link_hover.lock().unwrap() = Some(Box::new(f));
     }
 }
 

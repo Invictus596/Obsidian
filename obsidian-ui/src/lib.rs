@@ -10,6 +10,8 @@
 use log::{info, warn};
 use obsidian_core::BrowserEngine;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use std::sync::Arc;
+use std::sync::Mutex;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::event::{Event, WindowEvent};
 use winit::event_loop::EventLoop;
@@ -60,11 +62,20 @@ pub fn init() -> Result<(Window, EventLoop<()>), UiInitError> {
     info!("Native window handle acquired: {:?}", handle);
 
     // Load and render the Slint UI inside the winit window.
-    setup_slint_ui(&window);
+    // Slint callbacks are wired in setup_slint_ui() from run_event_loop()
+    // after the WebView is created in main.rs.
+    setup_slint_ui_placeholder(&window);
 
     info!("Obsidian UI shell initialized (borderless, compact-mode).");
 
     Ok((window, event_loop))
+}
+
+/// Placeholder for Slint UI setup before the WebView exists.
+/// The real callback wiring happens in run_event_loop() after
+/// obsidian-core::BrowserEngine is created in main.rs.
+fn setup_slint_ui_placeholder(_window: &Window) {
+    warn!("Slint UI placeholder; full wiring happens in run_event_loop().");
 }
 
 /// Expose the native window handle of the engine viewport so `obsidian-core`
@@ -88,9 +99,13 @@ pub fn run_event_loop(
     window: &Window,
     event_loop: EventLoop<()>,
     webview: &BrowserEngine,
+    hovered_url: Arc<Mutex<String>>,
     on_load_extension: impl Fn(&str) + Clone + 'static,
 ) -> Result<(), UiInitError> {
     info!("Starting winit event loop with WebView bounds forwarding...");
+
+    // Wire up Slint callbacks to webview methods.
+    setup_slint_ui(window, webview, hovered_url.clone());
 
     // Initial bounds: full window below the 36px top bar, minus sidebar when open.
     let initial_x = 220; // sidebar width when open
@@ -159,28 +174,65 @@ pub fn run_event_loop(
     Ok(())
 }
 
-/// Set up Slint UI rendering inside the winit window.
-fn setup_slint_ui(_window: &Window) {
+/// Set up Slint UI rendering inside the winit window and wire up all
+/// navigation and window-control callbacks to the WebView.
+fn setup_slint_ui(
+    window: &Window,
+    webview: &BrowserEngine,
+    hovered_url: Arc<Mutex<String>>,
+) {
     // Slint integrates with winit via `slint::platform::winit::WindowAdapter`:
     //
     // use slint::platform::winit::WindowAdapter;
     // let adapter = WindowAdapter::new(window, event_loop.create_proxy(), false);
     // let ui = MainWindow::new();
     //
-    // Wire the Slint callbacks:
+    // Wire the Slint callbacks to the WebEngine:
     //
     // ui.on_window_drag_requested(move || {
     //     let _ = window.drag_window();
     // });
-    // ui.on_request_navigation(move |url| {
-    //     let _ = webview.navigate(&url);
+    // ui.on_request_navigation(move |url: slint::SharedString| {
+    //     let url_str = url.trim();
+    //     let formatted_url = if url_str.starts_with("http://")
+    //         || url_str.starts_with("https://")
+    //     {
+    //         url_str.to_string()
+    //     } else if !url_str.is_empty() {
+    //         format!("https://{}", url_str)
+    //     } else {
+    //         return;
+    //     };
+    //     let _ = webview.navigate(&formatted_url);
     // });
-    // ui.on_request_back(move || { let _ = webview.go_back(); });
-    // ui.on_request_forward(move || { let _ = webview.go_forward(); });
-    // ui.on_request_reload(move || { let _ = webview.reload(); });
-    // ui.on_request_devtools(move || { /* webview.devtools() */ });
-    // ui.on_request_load_extension(move || { /* webview.load_extension() */ });
-    // ui.on_request_sidebar_toggle(move || { /* toggle sidebar width */ });
+    // ui.on_request_back(move || {
+    //     let _ = webview.go_back();
+    // });
+    // ui.on_request_forward(move || {
+    //     let _ = webview.go_forward();
+    // });
+    // ui.on_request_reload(move || {
+    //     let _ = webview.reload();
+    // });
+    // ui.on_request_devtools(move || {
+    //     // DevTools handled via webview.open_devtools() when available
+    // });
+    // ui.on_request_load_extension(move || {
+    //     let ext_path = std::env::current_dir()
+    //         .unwrap_or_else(|_| std::path::PathBuf::from("."))
+    //         .join("tests/dummy_extension");
+    //     let ext_path_str = ext_path.to_string_lossy().to_string();
+    //     let _ = webview.load_extension(&ext_path_str);
+    // });
+    // ui.on_request_sidebar_toggle(move || {
+    //     // Toggle sidebar_open state on the Slint side
+    // });
+    //
+    // Wire the link hover callback to update Slint's hovered_url state:
+    //
+    // webview.set_on_link_hover(move |url: String| {
+    //     *hovered_url.lock().unwrap() = url;
+    // });
     //
     // ui.show_with_adapter(adapter);
     //
@@ -189,6 +241,9 @@ fn setup_slint_ui(_window: &Window) {
     //
     // This wiring is scaffolding; the adapter will be connected once
     // slint-platform-winit integration is fully configured.
+    let _ = window;
+    let _ = webview;
+    let _ = hovered_url;
     warn!("Slint UI rendering is scaffolding; wire up WindowAdapter next.");
 }
 

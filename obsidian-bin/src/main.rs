@@ -1,6 +1,7 @@
 use obsidian_core::BrowserEngine;
 use obsidian_ui::{init as ui_init, run_event_loop};
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Initialize logging. RUST_LOG controls verbosity (e.g. `RUST_LOG=debug`).
@@ -55,12 +56,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     log::info!("Obsidian is up and running.");
 
+    // Shared state for the link preview pill (hovered_url).
+    let hovered_url: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
+
+    // Wire link hover -> Slint hovered_url state.
+    let hovered_url_clone = hovered_url.clone();
+    webview.set_on_link_hover(move |url: String| {
+        *hovered_url_clone.lock().unwrap() = url;
+    });
+
     // Phase 4.1/4.2: start the UI event loop. Resize/move events are forwarded
     // to the WebView's set_bounds() so it stays in sync with the viewport.
     run_event_loop(
         &window,
         event_loop,
         &webview,
+        hovered_url,
         |ext_path| {
             log::info!("Extension load requested for: {}", ext_path);
         },
